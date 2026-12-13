@@ -52,7 +52,7 @@ function json(request: Request, data: unknown, status = 200): Response {
   );
   const edge = colo(request);
   if (edge) headers.set("x-colo", edge);
-  return new Response(JSON.stringify(data), { status, headers });
+  return new Response(JSON.stringify(data), { status, headers }); 
 }
 
 function download(request: Request, url: URL): Response {
