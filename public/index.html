@@ -40,7 +40,13 @@
       </section>
 
       <footer>
-        <button id="again" type="button">Test again</button>
+        <div class="controls">
+          <div class="modes" role="group" aria-label="Test mode">
+            <button class="mode is-active" type="button" data-mode="quick" aria-pressed="true">Quick</button>
+            <button class="mode" type="button" data-mode="accurate" aria-pressed="false">Accurate</button>
+          </div>
+          <button id="again" type="button">Test again</button>
+        </div>
         <p class="usage">Data used <span id="data">0.0 MB</span></p>
       </footer>
     </main>

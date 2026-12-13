@@ -156,6 +156,49 @@ footer {
   margin-top: 20px;
 }
 
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modes {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.mode {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mode:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.mode.is-active {
+  background: rgba(56, 232, 178, 0.14);
+  color: var(--accent);
+}
+
+.mode.is-active:hover {
+  background: rgba(56, 232, 178, 0.18);
+  color: var(--accent);
+}
+
+.mode:active {
+  transform: none;
+}
+
 button {
   padding: 12px 22px;
   border: 0;

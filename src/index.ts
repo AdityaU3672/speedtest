@@ -10,7 +10,7 @@ const CORS_HEADERS: Record<string, string> = {
   "timing-allow-origin": "*",
 };
 
-const CHUNK_SIZE = 64 * 1024;
+const CHUNK_SIZE = 128 * 1024;
 const DEFAULT_DOWNLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 
@@ -19,7 +19,9 @@ let randomChunk: Uint8Array | null = null;
 function getRandomChunk(): Uint8Array {
   if (!randomChunk) {
     randomChunk = new Uint8Array(CHUNK_SIZE);
-    crypto.getRandomValues(randomChunk);
+    for (let offset = 0; offset < CHUNK_SIZE; offset += 65536) {
+      crypto.getRandomValues(randomChunk.subarray(offset, offset + 65536));
+    }
   }
   return randomChunk;
 }
@@ -76,7 +78,7 @@ function download(request: Request, url: URL): Response {
         controller.enqueue(size === CHUNK_SIZE ? source.slice() : source.slice(0, size));
       },
     },
-    { highWaterMark: 0 },
+    { highWaterMark: 4 },
   );
 
   const headers = noStore(

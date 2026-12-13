@@ -1,12 +1,59 @@
 const MB = 1024 * 1024;
 const BITS_PER_BYTE = 8;
-const WARMUP_MS = 700;
-const PING_SAMPLES = 5;
 
-const CONFIG = {
-  download: { streams: 6, perTask: 16 * MB, maxBytes: 256 * MB, maxMs: 5500 },
-  upload: { streams: 4, perTask: 8 * MB, maxBytes: 128 * MB, maxMs: 5000 },
+const MODES = {
+  quick: {
+    latencySamples: 3,
+    download: {
+      streams: 6,
+      perTask: 12 * MB,
+      maxBytes: 160 * MB,
+      maxMs: 3500,
+      warmupMs: 400,
+      minMeasureMs: 1200,
+      stableWindows: 10,
+      stableCv: 0.14,
+    },
+    upload: {
+      streams: 4,
+      perTask: 6 * MB,
+      maxBytes: 64 * MB,
+      maxMs: 3000,
+      warmupMs: 400,
+      minMeasureMs: 1200,
+      stableWindows: 10,
+      stableCv: 0.22,
+    },
+  },
+  accurate: {
+    latencySamples: 5,
+    download: {
+      streams: 6,
+      perTask: 16 * MB,
+      maxBytes: 256 * MB,
+      maxMs: 6000,
+      warmupMs: 600,
+      minMeasureMs: 2500,
+      stableWindows: 12,
+      stableCv: 0.08,
+    },
+    upload: {
+      streams: 4,
+      perTask: 8 * MB,
+      maxBytes: 128 * MB,
+      maxMs: 6000,
+      warmupMs: 600,
+      minMeasureMs: 2500,
+      stableWindows: 12,
+      stableCv: 0.14,
+    },
+  },
 };
+
+let mode = "quick";
+try {
+  if (localStorage.getItem("speedtest-mode") === "accurate") mode = "accurate";
+} catch {}
 
 const el = {
   edge: document.getElementById("edge"),
@@ -21,6 +68,7 @@ const el = {
   latency: document.getElementById("latency"),
   data: document.getElementById("data"),
   again: document.getElementById("again"),
+  modes: Array.from(document.querySelectorAll(".mode")),
 };
 
 let runId = 0;
@@ -177,13 +225,36 @@ function createTracker(onTick) {
       if (seconds < 0.15) return 0;
       return ((last.b - first.b) * BITS_PER_BYTE) / seconds / 1e6;
     },
-    end() {
+    stable(config) {
+      const samples = tracker.samples;
+      if (samples.length < 2) return false;
+      const last = samples[samples.length - 1];
+      const warmup = Math.min(config.warmupMs, last.t * 0.33);
+      if (last.t - warmup < config.minMeasureMs) return false;
+
+      const rates = [];
+      for (let index = samples.length - 1; index > 0 && rates.length < config.stableWindows; index -= 1) {
+        const previous = samples[index - 1];
+        const current = samples[index];
+        if (previous.t < warmup) break;
+        const seconds = (current.t - previous.t) / 1000;
+        if (seconds <= 0) continue;
+        rates.push(((current.b - previous.b) * BITS_PER_BYTE) / seconds / 1e6);
+      }
+      if (rates.length < config.stableWindows) return false;
+
+      const mean = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
+      if (mean <= 0) return false;
+      const variance = rates.reduce((sum, rate) => sum + (rate - mean) ** 2, 0) / rates.length;
+      return Math.sqrt(variance) / mean <= config.stableCv;
+    },
+    end(warmupMs) {
       clearInterval(tracker.timer);
       clearInterval(tracker.uiTimer);
       tracker.sample();
       const last = tracker.samples[tracker.samples.length - 1];
       if (!last) return 0;
-      const warmup = Math.min(WARMUP_MS, last.t * 0.33);
+      const warmup = Math.min(warmupMs, last.t * 0.33);
       let index = tracker.samples.findIndex((sample) => sample.t >= warmup);
       if (index < 0) index = tracker.samples.length - 1;
       const first = tracker.samples[Math.max(0, index - 1)];
@@ -202,11 +273,11 @@ function parseServerTiming(header) {
 }
 
 function uploadBody(bytes) {
-  if (!uploadBuffer) {
-    uploadBuffer = new Uint8Array(CONFIG.upload.perTask);
+  if (!uploadBuffer || uploadBuffer.length < bytes) {
+    uploadBuffer = new Uint8Array(bytes);
     uploadBlob = new Blob([uploadBuffer]);
   }
-  if (bytes === uploadBuffer.byteLength) return uploadBlob;
+  if (bytes === uploadBuffer.length) return uploadBlob;
   return new Blob([uploadBuffer.slice(0, bytes)]);
 }
 
@@ -284,12 +355,30 @@ async function runPhase(id, config, makeTask, tracker) {
   const phaseController = new AbortController();
   controller = phaseController;
   const deadline = performance.now() + config.maxMs;
-  const timer = setTimeout(() => phaseController.abort(), config.maxMs);
+  let stopped = false;
+  let stableChecks = 0;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    phaseController.abort();
+  };
+
+  const timer = setTimeout(stop, config.maxMs);
+  const stability = setInterval(() => {
+    if (tracker.stable(config)) {
+      stableChecks += 1;
+      if (stableChecks >= 2) stop();
+    } else {
+      stableChecks = 0;
+    }
+  }, 100);
+
   let scheduled = 0;
   const active = new Set();
 
   const launch = () => {
-    if (id !== runId) return false;
+    if (stopped || id !== runId) return false;
     if (scheduled >= config.maxBytes) return false;
     if (performance.now() >= deadline) return false;
     const bytes = Math.min(config.perTask, config.maxBytes - scheduled);
@@ -307,22 +396,24 @@ async function runPhase(id, config, makeTask, tracker) {
   while (active.size > 0) {
     await Promise.race(active);
     if (id !== runId) break;
-    if (performance.now() >= deadline) phaseController.abort();
+    if (performance.now() >= deadline) stop();
     while (active.size < config.streams && launch()) {}
   }
 
   clearTimeout(timer);
-  const result = tracker.end();
+  clearInterval(stability);
+  const result = tracker.end(config.warmupMs);
   if (id !== runId) return null;
   return result;
 }
 
-async function measureLatency(id, signal) {
+async function measureLatency(id, signal, samplesToMeasure) {
   el.phase.textContent = "Measuring latency";
   resetSpark();
   const samples = [];
 
-  for (let index = 0; index <= PING_SAMPLES; index += 1) {
+  for (let index = 0; index <= samplesToMeasure; index += 1) {
+    if (id !== runId) return 0;
     const started = performance.now();
     const response = await fetch(`/api/ping?cb=${Math.random()}`, {
       cache: "no-store",
@@ -343,7 +434,7 @@ async function measureLatency(id, signal) {
   return latency;
 }
 
-async function measureDownload(id) {
+async function measureDownload(id, config) {
   el.phase.textContent = "Measuring download";
   resetSpark();
   const tracker = createTracker((speed, bytes) => {
@@ -354,7 +445,7 @@ async function measureDownload(id) {
   });
   tracker.begin();
 
-  const result = await runPhase(id, CONFIG.download, downloadTask, tracker);
+  const result = await runPhase(id, config, downloadTask, tracker);
   if (id !== runId) return null;
 
   downloadMbps = result ?? 0;
@@ -365,7 +456,7 @@ async function measureDownload(id) {
   return downloadMbps;
 }
 
-async function measureUpload(id) {
+async function measureUpload(id, config) {
   el.phase.textContent = "Measuring upload";
   resetSpark();
   const tracker = createTracker((speed, bytes) => {
@@ -376,7 +467,7 @@ async function measureUpload(id) {
   });
   tracker.begin();
 
-  const result = await runPhase(id, CONFIG.upload, uploadTask, tracker);
+  const result = await runPhase(id, config, uploadTask, tracker);
   if (id !== runId) return null;
 
   uploadMbps = result ?? 0;
@@ -397,11 +488,26 @@ function resetUI() {
   el.uploadUnit.textContent = "Mbps";
   el.latency.textContent = "—";
   el.data.textContent = "0.0 MB";
+  uploadBuffer = null;
+  uploadBlob = null;
   resetSpark();
+}
+
+function applyMode(next) {
+  mode = next;
+  try {
+    localStorage.setItem("speedtest-mode", mode);
+  } catch {}
+  for (const button of el.modes) {
+    const active = button.dataset.mode === mode;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
 }
 
 async function runTest() {
   const id = ++runId;
+  const config = MODES[mode];
   if (controller) controller.abort();
   controller = null;
   dataTotal = 0;
@@ -412,13 +518,13 @@ async function runTest() {
   try {
     const pingController = new AbortController();
     controller = pingController;
-    await measureLatency(id, pingController.signal);
+    await measureLatency(id, pingController.signal, config.latencySamples);
     if (id !== runId) return;
 
-    await measureDownload(id);
+    await measureDownload(id, config.download);
     if (id !== runId) return;
 
-    await measureUpload(id);
+    await measureUpload(id, config.upload);
     if (id !== runId) return;
 
     el.phase.textContent = `Complete · ${formatSpeed(uploadMbps)} upload`;
@@ -430,11 +536,21 @@ async function runTest() {
   }
 }
 
+for (const button of el.modes) {
+  button.addEventListener("click", () => {
+    const next = button.dataset.mode;
+    if (!MODES[next] || next === mode) return;
+    applyMode(next);
+    runTest();
+  });
+}
+
 el.again.addEventListener("click", () => {
   runTest();
 });
 
 window.addEventListener("resize", drawSpark);
 
+applyMode(mode);
 resetSpark();
 setTimeout(runTest, 150);
