@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="A fast internet speed test powered by Cloudflare Workers." />
+    <title>Speedtest</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div class="brand">SPEEDTEST</div>
+        <div class="edge" id="edge">Cloudflare edge</div>
+      </header>
+
+      <section class="display" aria-live="polite">
+        <div class="readout">
+          <span class="value" id="value">0</span>
+          <span class="unit" id="unit">Mbps</span>
+        </div>
+        <div class="phase" id="phase">Starting</div>
+        <canvas class="spark" id="spark" aria-hidden="true"></canvas>
+      </section>
+
+      <section class="cards">
+        <div class="card">
+          <div class="label">Download</div>
+          <div class="number"><span id="download">—</span><span class="small" id="downloadUnit">Mbps</span></div>
+        </div>
+        <div class="card">
+          <div class="label">Upload</div>
+          <div class="number"><span id="upload">—</span><span class="small" id="uploadUnit">Mbps</span></div>
+        </div>
+        <div class="card">
+          <div class="label">Latency</div>
+          <div class="number"><span id="latency">—</span><span class="small">ms</span></div>
+        </div>
+      </section>
+
+      <footer>
+        <button id="again" type="button">Test again</button>
+        <p class="usage">Data used <span id="data">0.0 MB</span></p>
+      </footer>
+    </main>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
