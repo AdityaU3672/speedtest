@@ -7,22 +7,24 @@ const MODES = {
     download: {
       streams: 6,
       perTask: 12 * MB,
-      maxBytes: 160 * MB,
+      maxBytes: 192 * MB,
       maxMs: 3500,
-      warmupMs: 400,
+      warmupMs: 500,
       minMeasureMs: 1200,
       stableWindows: 10,
       stableCv: 0.14,
+      stableFloor: 0.9,
     },
     upload: {
       streams: 4,
       perTask: 6 * MB,
-      maxBytes: 64 * MB,
+      maxBytes: 96 * MB,
       maxMs: 3000,
-      warmupMs: 400,
+      warmupMs: 500,
       minMeasureMs: 1200,
       stableWindows: 10,
       stableCv: 0.22,
+      stableFloor: 0.85,
     },
   },
   accurate: {
@@ -32,20 +34,22 @@ const MODES = {
       perTask: 16 * MB,
       maxBytes: 256 * MB,
       maxMs: 6000,
-      warmupMs: 600,
+      warmupMs: 700,
       minMeasureMs: 2500,
       stableWindows: 12,
       stableCv: 0.08,
+      stableFloor: 0.9,
     },
     upload: {
       streams: 4,
       perTask: 8 * MB,
       maxBytes: 128 * MB,
       maxMs: 6000,
-      warmupMs: 600,
+      warmupMs: 700,
       minMeasureMs: 2500,
       stableWindows: 12,
       stableCv: 0.14,
+      stableFloor: 0.85,
     },
   },
 };
@@ -196,6 +200,7 @@ function createTracker(onTick) {
     samples: [],
     timer: 0,
     uiTimer: 0,
+    peakRate: 0,
     add(amount) {
       if (amount > 0) tracker.bytes += amount;
     },
@@ -245,8 +250,14 @@ function createTracker(onTick) {
 
       const mean = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
       if (mean <= 0) return false;
+
+      const recentMax = Math.max(...rates);
+      if (recentMax > tracker.peakRate) tracker.peakRate = recentMax;
+
       const variance = rates.reduce((sum, rate) => sum + (rate - mean) ** 2, 0) / rates.length;
-      return Math.sqrt(variance) / mean <= config.stableCv;
+      if (Math.sqrt(variance) / mean > config.stableCv) return false;
+      if (tracker.peakRate > 0 && mean < config.stableFloor * tracker.peakRate) return false;
+      return true;
     },
     end(warmupMs) {
       clearInterval(tracker.timer);
@@ -368,7 +379,7 @@ async function runPhase(id, config, makeTask, tracker) {
   const stability = setInterval(() => {
     if (tracker.stable(config)) {
       stableChecks += 1;
-      if (stableChecks >= 2) stop();
+      if (stableChecks >= 3) stop();
     } else {
       stableChecks = 0;
     }
